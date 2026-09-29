@@ -282,3 +282,69 @@ slice runs are the signal.
 - Decision: full 89 and any leaderboard passes run on Opus 4.8. Opus 5 via
   this gateway carries a defect that force-zeros a handful of tasks no
   harness can fix; committing to it for 445 trials bakes those in.
+
+## E10 — Smoke gate for the full 89 (4.8, E8+E9 code, no deadline)
+- Run: nano-tb21-smoke-0906-1153, 1.0x, aws/claude4_8_opus, commit 5a08df7.
+  Same config the 445 leaderboard trials will use.
+- Result: raw 8/10, errored 2, submission-equivalent 7/10. Best no-deadline
+  numbers to date (E6 same config: 6/10, 2, 5/10).
+- caffe-cifar-10 PASSED with a clean end_turn at 2771s / 42 iterations -
+  first pass of that task ever without the deadline flag.
+- The two errors: make-doom-for-mips still iterating at the kill (same as
+  every prior run); write-compressor PASSED the verifier and reached
+  end_turn at iteration 100, elapsed 910.4s on a 900s budget - force-zeroed
+  by ten seconds. The new elapsed field made that diagnosis a one-line grep.
+  With -UseDeadline it exits at 840s and counts; off for submission runs by
+  decision, so this is the price of legality, recorded as such.
+- Gate (0-2 errored = GO): GO for the full 89.
+
+## E11 — Smoke on the token-telemetry tree (4.8, no deadline)
+- Run: nano-tb21-smoke-0923-1735, aws/claude4_8_opus, working tree over
+  5a08df7 (adapter now reports tokens from the last stats line; JSON-args
+  error handling in tools). New ASU token, verified live before launch.
+- Result: raw 6/10, errored 3, submission-equivalent 6/10. Gate says
+  "3 = inspect". Inspected:
+  - qemu-startup: NonZeroAgentExitCode at second 18, BEFORE nano ran. A
+    Debian security mirror returned Err: on one package during the adapter's
+    `apt-get install curl`. Same task ran 30 iterations fine on 09-06.
+    Infra, not harness. FIXED: apt branch now makes three whole attempts
+    with per-fetch retries and no longer gates install on `update`
+    (eval/tb_agent.py _APT_CURL, test-first, 127 tests).
+  - caffe-cifar-10: the model issued a 1000s polling bash call at t=2973s of
+    a 3600s budget. Known risk #10 (no absolute bash-timeout cap without
+    the deadline flag) costing a task for the second time. A 600s cap would
+    NOT have saved this one (3573s + verify), so still not landed.
+  - make-doom-for-mips: still iterating at the kill, as in every run.
+  - mteb-retrieve: confident wrong answer at iteration 8 / 79s (passed on
+    09-06 at iteration 20). Variance, not harness.
+- Token telemetry WORKS: agent_result.n_input_tokens / n_output_tokens now
+  populated on every trial (cost stays None; the gateway reports none).
+  Prerequisite for any Hub upload to show usage.
+- Verdict: harness-attributable errors = 2 (same two as always). GO.
+
+## E12 — Opus 5.5 smoke + the qemu install root cause
+- Run: nano-tb21-smoke-0928-1942, aws/claude5_5_opus (appeared on the
+  gateway 2026-09-25..28), no deadline. Pre-run probe: Opus 5.5 returns
+  the same gateway blank completions as Opus 5 on the same 6 tasks (18/21
+  synthetic tries), yet live it PASSED both polyglots in the slice - the
+  synthetic probe is a worst case.
+- Result: raw 6/10, errored 3, submission-equivalent 6/10 (identical to
+  4.8's 0923 run). Much faster: 6-15 iterations and 67-180s on the solved
+  tasks vs 12-41 iterations and 76-432s for 4.8.
+- Errors: caffe-cifar-10 and make-doom-for-mips timed out (as on every
+  model); qemu-startup died at install AGAIN.
+- qemu ROOT CAUSE (the E11 apt retry was the wrong medicine): the image is
+  Debian bullseye, and bullseye-security now returns 404 for
+  libnghttp2-14 1.43.0-1+deb11u3, a curl dependency. Retrying a 404 never
+  helps. But the image already ships wget, and the uv installer accepts
+  wget. FIX: the adapter accepts curl OR wget and only touches a package
+  manager when neither exists; the uv download falls back to wget.
+  Covers 8 of 89 images (wget, no curl). Verified inside BOTH real cached
+  task images (qemu-startup, qemu-alpine-ssh): no apt, uv installs, exit 0.
+  Test-first; the apt retry stays for transient blips.
+- mteb-retrieve: 4.8 (0923) and 5.5 both answered "HumanEval: ..." where
+  the verifier expects "MTEB: Massive Text Embedding Benchmark". Model
+  behavior, not harness.
+- Decision: headline full 89 stays on 4.8 (comparable to the published
+  59.6%, zero blank-completion risk). Opus 5.5 is the natural follow-up
+  full run: same harness, newer model, same slice score, far faster.

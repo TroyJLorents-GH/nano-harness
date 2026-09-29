@@ -441,6 +441,15 @@ def _int_arg(arguments: dict[str, Any], key: str, default: int | None = None) ->
 
 
 def dispatch(name: str, arguments: dict[str, Any], *, bash: BashTool) -> str:
+    if "_raw" in arguments:
+        # The provider could not parse this call's JSON - almost always an
+        # argument blob cut off by the output-token ceiling. "Missing
+        # argument" would hide that, and the model re-sends the same call.
+        raise ToolError(
+            f"Arguments for {name!r} were not valid JSON (likely cut off by "
+            f"the output token limit). Re-issue the call; split large file "
+            f"contents into several smaller edits."
+        )
     if name == "bash":
         _require(arguments, name, "command")
         return bash.run(arguments["command"], timeout=_int_arg(arguments, "timeout", 300))

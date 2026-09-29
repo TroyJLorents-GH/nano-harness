@@ -20,8 +20,9 @@ Working rules:
 - Every round trip to you is expensive; a long command is not. Issue multiple \
 tool calls in a single turn whenever the next steps do not depend on each \
 other, and chain independent shell work into one bash call with `&&` or `;`.
-- Do not narrate routine steps - at most one short line per turn; save prose \
-for the final summary.
+- Keep prose short; save the write-up for the final summary. Think in your \
+message text, next to the tool calls that act on it - never run echo or write \
+note files just to think, since each tool call is a full round trip.
 - Send verbose build/test output to a file and inspect it with tail or grep \
 instead of dumping it into the conversation.
 - Read before you write. Confirm the current code with read_file before \

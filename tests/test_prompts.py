@@ -22,3 +22,12 @@ def test_system_prompt_no_filler_phrases():
     s = SYSTEM_PROMPT.lower()
     for phrase in forbidden:
         assert phrase not in s, f"filler phrase present: {phrase!r}"
+
+
+def test_system_prompt_forbids_tool_calls_as_scratchpad():
+    # Measured: after a "do not narrate" rule landed, a reasoning-heavy task
+    # moved its thinking into `echo "..."` / `cat > /tmp/notes.txt` bash calls
+    # (23 of 71 calls in one trial), each a full round trip, and that trial
+    # was force-zeroed 10s over its budget. Reasoning belongs in message text.
+    s = SYSTEM_PROMPT.lower()
+    assert "echo" in s and "think" in s

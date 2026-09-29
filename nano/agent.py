@@ -120,6 +120,7 @@ class Agent:
             # must not take its token accounting down with it.
             self._emit({"type": "stats", "iteration": iteration,
                         "input_tokens": total_in, "output_tokens": total_out,
+                        "cache_read_tokens": total_cache,
                         "elapsed": round(elapsed(), 1)})
 
             messages.append(self._assistant_message(sr))

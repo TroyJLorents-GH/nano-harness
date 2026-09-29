@@ -453,3 +453,15 @@ def test_edit_file_still_edits_a_genuinely_unique_match(tmp_path):
     p.write_bytes(b"alpha\nbeta\nX\ngamma\r\ndelta\r\n")
     edit_file(str(p), "alpha\nbeta", "EDITED")
     assert p.read_bytes() == b"EDITED\nX\ngamma\r\ndelta\r\n"
+
+
+def test_dispatch_unparseable_json_args_names_the_cause(bash):
+    # The provider wraps tool-call JSON it cannot parse as {"_raw": ...} -
+    # usually an argument blob cut off by the output-token ceiling. Reporting
+    # that as "missing argument 'command'" hides the cause, and the model
+    # re-sends the same oversized call. Say what actually happened.
+    with pytest.raises(ToolError) as exc:
+        dispatch("edit_file", {"_raw": '{"path": "a.py", "old": "", "new": "x'},
+                 bash=bash)
+    msg = str(exc.value).lower()
+    assert "not valid json" in msg and "smaller" in msg

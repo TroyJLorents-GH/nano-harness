@@ -641,6 +641,7 @@ def test_agent_emits_running_stats_each_step():
     assert stats[0]["output_tokens"] == 20
     assert "elapsed" in stats[0]  # wall-clock visible per step in the logs
     assert stats[1]["input_tokens"] == 250
+    assert stats[1]["cache_read_tokens"] == 0  # the adapter reports it to Harbor
 
 
 def test_agent_refusal_not_reported_as_success():

@@ -1,8 +1,12 @@
 # Full 89-task Terminal-Bench 2.1 run for nano-harness.
 #
-# One trial per task at 1.0x (official limits, no overrides). This is a
-# research run, NOT a leaderboard submission: a valid submission needs >=5
-# trials per task (445 trials), a public Harbor Hub upload, and a PR.
+# Default: one trial per task at 1.0x (official limits, no overrides), a
+# research run. A leaderboard-shaped job follows harbor-framework/
+# terminal-bench-2-1 leaderboard/SUBMIT.md: all tasks, >=5 trials each
+# (-Attempts 5 = 445 trials), timeout_multiplier 1.0, no resource overrides,
+# public Harbor Hub upload (-Upload; run `harbor auth login` once first),
+# then `uv run lb submit <hub job url>` from that repo and a PR.
+# As of 2026-09 community submissions to 2.1 are CLOSED (maintainer-run only).
 #
 # Scoring note: the official metric forces an errored trial (AgentTimeoutError
 # etc.) to reward 0 even when the verifier would pass the workspace. Score
@@ -20,6 +24,8 @@ param(
     [string]$Model = "aws/claude4_8_opus",
     [double]$TimeoutMult = 1.0,   # keep 1.0: submission rules forbid overrides
     [int]$Concurrent = 2,
+    [int]$Attempts = 1,           # 5 = submission minimum
+    [switch]$Upload,              # public Harbor Hub upload (needs auth login)
     [string]$JobName = "",
     [switch]$UseDeadline
 )
@@ -58,6 +64,7 @@ if ($UseDeadline) { $env:NANO_USE_DEADLINE = "1" } else { Remove-Item Env:NANO_U
 Write-Host "Model:            $Model"
 Write-Host "OPENAI_BASE_URL:  $env:OPENAI_BASE_URL"
 Write-Host "Deadline flag:    $(if ($UseDeadline) { 'ON (research run)' } else { 'off (no caveat)' })"
+Write-Host "Attempts/task:    $Attempts$(if ($Upload) { '  (public Hub upload)' })"
 
 if (-not $JobName) {
     $safe = $Model -replace '[/.]', '-'
@@ -74,8 +81,15 @@ $harborArgs = @(
     '--job-name', $JobName,
     '--timeout-multiplier', $TimeoutMult,
     '-n', $Concurrent,
+    '-k', $Attempts,
     '-y'
 )
+if ($Upload) {
+    if ($UseDeadline -or $Attempts -lt 5) {
+        Write-Host "Note: this upload is not submission-shaped (needs -Attempts 5, no -UseDeadline)." -ForegroundColor Yellow
+    }
+    $harborArgs += @('--upload', '--public')
+}
 
 & .venv\Scripts\harbor.exe @harborArgs
 if ($LASTEXITCODE -ne 0) {
