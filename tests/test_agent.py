@@ -361,6 +361,39 @@ def test_agent_wrap_up_nudge_fires_late_in_the_budget(monkeypatch):
     assert nudges, "wrap-up nudge never delivered"
 
 
+def test_last_tool_result_of_a_turn_carries_an_elapsed_stamp(monkeypatch):
+    # The model never sees the clock otherwise: E10 write-compressor reached
+    # end_turn at 910s on a 900s budget and was force-zeroed by ten seconds.
+    # One stamp per turn, on the last result, so parallel calls do not spam.
+    import nano.agent as agent_mod
+    clock = {"t": 100.0}
+    monkeypatch.setattr(agent_mod.time, "monotonic", lambda: clock["t"])
+
+    class _SlowBash:
+        def run(self, command, timeout=300):
+            clock["t"] = 142.0
+            return "ok\n"
+
+    fp = FakeProvider([
+        StepResult(text="go", tool_calls=[
+            ToolCall(id="t1", name="bash", arguments={"command": "a"}),
+            ToolCall(id="t2", name="bash", arguments={"command": "b"})],
+            stop_reason="tool_use", usage=_u(10, 5)),
+        StepResult(text="done", tool_calls=[], stop_reason="end_turn",
+                   usage=_u(10, 5)),
+    ])
+    agent = Agent(provider=fp, system="sys", max_iterations=5, verify=False,
+                  bash=_SlowBash())
+    agent.run("task")
+
+    results = [b for m in fp.calls[-1]["messages"]
+               if m["role"] == "user" and isinstance(m["content"], list)
+               for b in m["content"] if b.get("type") == "tool_result"]
+    assert len(results) == 2
+    assert "[elapsed" not in results[0]["content"]
+    assert results[1]["content"].endswith("[elapsed 42s]")
+
+
 def test_consecutive_duplicate_calls_get_a_signal():
     # 10.9% of calls in the measured run were exact repeats (worst streak
     # 251 consecutive). The 2nd+ identical call in a row gets a note appended
@@ -879,3 +912,25 @@ def test_a_single_oversized_fresh_result_is_still_truncated(tmp_workdir):
                 for m in sent if isinstance(m.get("content"), list)
                 for b in m["content"])
     assert total < 10_000
+
+
+def test_fallback_steps_are_counted_in_stats_and_recorded_in_the_transcript():
+    # A two-model run must say so: every stats line carries the running
+    # count of steps the fallback model answered, and the transcript names
+    # the model behind each assistant turn.
+    events = []
+    fp = FakeProvider([
+        StepResult(text="go", tool_calls=[ToolCall(
+            id="t1", name="bash", arguments={"command": "echo hi"})],
+            stop_reason="tool_use", usage=_u(10, 5), model="fb-model"),
+        StepResult(text="done", tool_calls=[], stop_reason="end_turn",
+                   usage=_u(10, 5), model="fake-model"),
+    ])
+    agent = Agent(provider=fp, system="sys", max_iterations=5, verify=False,
+                  on_event=events.append)
+    result = agent.run("task")
+
+    stats = [e for e in events if e["type"] == "stats"]
+    assert [s["fallbacks"] for s in stats] == [1, 1]
+    models = [t["model"] for t in result.transcript if t["type"] == "assistant"]
+    assert models == ["fb-model", "fake-model"]

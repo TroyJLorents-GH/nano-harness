@@ -18,6 +18,8 @@ param(
     [string]$Model = "aws/claude4_8_opus",
     [double]$TimeoutMult = 1.0,   # 1.0 = official limits (no override). Codex: keep 1.0.
     [string]$JobName = "",
+    [string]$FallbackModel = "",  # e.g. aws/claude4_8_opus: answers a step the primary leaves empty
+    [string[]]$Tasks = @(),       # override the slice, e.g. -Tasks qemu-startup,regex-log
     [switch]$UseDeadline          # pass task budgets to nano for clean exits
 )
 
@@ -52,6 +54,10 @@ if ($UseDeadline) { $env:NANO_USE_DEADLINE = "1" } else { Remove-Item Env:NANO_U
 # Output ceiling: probe confirmed the gateway accepts >=64k; 16384 halves the
 # continuation round trips on big file writes.
 $env:NANO_MAX_TOKENS = "16384"
+# Fallback model for empty gateway completions (E13): one step on it, then the
+# primary resumes. The stats line counts fallback steps per task (fb=N).
+if ($FallbackModel) { $env:NANO_FALLBACK_MODEL = $FallbackModel } else { Remove-Item Env:NANO_FALLBACK_MODEL -ErrorAction SilentlyContinue }
+Write-Host "Fallback model:   $(if ($FallbackModel) { $FallbackModel } else { '(none)' })"
 
 if (-not $JobName) {
     $stamp = Get-Date -Format "MMdd-HHmm"
@@ -60,7 +66,9 @@ if (-not $JobName) {
 
 # Codex-curated slice (handoff 008): prior nano failures + high-2.1-delta tasks +
 # unchanged controls. Not representative of the full 89; do not extrapolate a score.
-$tasks = @(
+# NOTE: PowerShell variable names are case-insensitive, so this list must not
+# be called $tasks: it would silently overwrite the -Tasks parameter.
+$slice = @(
     "caffe-cifar-10",          # prior AgentTimeout; 2.1 raised timeout/CPU/memory + nproc
     "make-doom-for-mips",      # prior AgentTimeout; 2.1 fixed stale package index
     "overfull-hbox",           # prior nonzero exit; 2.1 dependency-pin cleanup
@@ -72,6 +80,8 @@ $tasks = @(
     "write-compressor",        # unchanged control (nano failed this in 2.0)
     "regex-log"                # unchanged lightweight control (nano passed in 2.0)
 )
+if ($Tasks) { $slice = $Tasks }
+Write-Host "Tasks ($($slice.Count)): $($slice -join ', ')"
 $harborArgs = @(
     'run',
     '-d', 'terminal-bench/terminal-bench-2-1',
@@ -80,7 +90,7 @@ $harborArgs = @(
 )
 # Task names in this dataset are org-prefixed (e.g. terminal-bench/regex-log),
 # and -i matches the full name, so prefix each filter.
-foreach ($t in $tasks) { $harborArgs += @('-i', "terminal-bench/$t") }
+foreach ($t in $slice) { $harborArgs += @('-i', "terminal-bench/$t") }
 $harborArgs += @(
     '-o', 'results\terminal-bench',
     '--job-name', $JobName,

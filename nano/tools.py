@@ -225,14 +225,34 @@ class BashTool:
         except (subprocess.TimeoutExpired, OSError):
             pass
 
+    def _release(self) -> None:
+        # End of the run, not a timeout: close stdin so the shell exits on
+        # EOF and leave its process group alone. What the task asked to keep
+        # running lives in that group (`nohup server &`) and the verifier
+        # checks it after we are gone. qemu-startup passed its own telnet
+        # check, exited cleanly, and was failed because this used to SIGKILL
+        # the group, VM included.
+        proc = self._proc
+        self._proc = None
+        if not proc or proc.poll() is not None:
+            return
+        try:
+            proc.stdin.close()  # type: ignore[union-attr]
+            proc.wait(timeout=5)
+        except (subprocess.TimeoutExpired, OSError):
+            try:
+                proc.kill()  # the shell alone; its children keep running
+            except OSError:
+                pass
+
     def __del__(self) -> None:
         try:
-            self._kill()
+            self._release()
         except Exception:
             pass
 
     def close(self) -> None:
-        self._kill()
+        self._release()
 
 
 def read_file(path: str, line_start: int | None = None,

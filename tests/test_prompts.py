@@ -3,6 +3,19 @@ import re
 from nano.prompts import SYSTEM_PROMPT, count_tokens_approx
 
 
+def test_system_prompt_detaches_servers_into_their_own_session():
+    # The timeout path kills the shell's whole process group; a server the
+    # task asked for must not be collateral of a later hung command.
+    assert "setsid" in SYSTEM_PROMPT
+
+
+def test_system_prompt_explains_the_elapsed_stamp():
+    # The stamp on tool results is useless unless the model is told what it
+    # is and that the budget is finite.
+    assert "[elapsed" in SYSTEM_PROMPT
+    assert "budget" in SYSTEM_PROMPT
+
+
 def test_system_prompt_under_1000_tokens():
     assert count_tokens_approx(SYSTEM_PROMPT) < 1000, (
         f"system prompt = ~{count_tokens_approx(SYSTEM_PROMPT)} tokens, "

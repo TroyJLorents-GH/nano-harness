@@ -65,6 +65,7 @@ class Agent:
         tools_since_nudge = False  # successful tool evidence since last pushback
         empty_turns = 0  # consecutive turns with no text AND no tool calls
         cutoffs = 0  # consecutive output-ceiling cutoffs (see the nudge below)
+        fallbacks = 0  # steps answered by the provider's fallback model
         last_text: str | None = None
         wrap_up_sent = False
         t0 = time.monotonic()
@@ -106,6 +107,8 @@ class Agent:
             total_in += sr.usage.input_tokens
             total_out += sr.usage.output_tokens
             total_cache += sr.usage.cache_read_tokens
+            if sr.model and sr.model != self.provider.model:
+                fallbacks += 1
 
             if sr.text:
                 last_text = sr.text
@@ -113,6 +116,7 @@ class Agent:
                 "type": "assistant", "text": sr.text,
                 "tool_calls": [tc.model_dump() for tc in sr.tool_calls],
                 "stop_reason": sr.stop_reason, "usage": sr.usage.model_dump(),
+                "model": sr.model,
             })
             self._emit({"type": "assistant", "text": sr.text,
                         "tool_calls": sr.tool_calls})
@@ -121,6 +125,7 @@ class Agent:
             self._emit({"type": "stats", "iteration": iteration,
                         "input_tokens": total_in, "output_tokens": total_out,
                         "cache_read_tokens": total_cache,
+                        "fallbacks": fallbacks,
                         "elapsed": round(elapsed(), 1)})
 
             messages.append(self._assistant_message(sr))
@@ -384,7 +389,7 @@ class Agent:
     def _execute_tool_calls(self, calls: list[ToolCall],
                             transcript: list[dict[str, Any]]) -> list[dict[str, Any]]:
         results: list[dict[str, Any]] = []
-        for call in calls:
+        for i, call in enumerate(calls):
             # Consecutive-duplicate signal: 10.9% of tool calls in the
             # measured full run were exact repeats (worst streak 251). A
             # byte-identical call re-issued back to back cannot produce a new
@@ -426,6 +431,11 @@ class Agent:
                            f"{self._repeat_n}x in a row. An unchanged call "
                            f"cannot produce a new result - change your "
                            f"approach.]")
+            # The model has no clock. Without one it reached end_turn at
+            # 910s on a 900s budget (E10): a pass force-zeroed by ten
+            # seconds. One stamp per turn, on the last result.
+            if i == len(calls) - 1:
+                output += f"\n[elapsed {int(time.monotonic() - self._t0)}s]"
             transcript.append({"type": "tool_result", "id": call.id,
                                "name": call.name, "output": output,
                                "is_error": is_error})

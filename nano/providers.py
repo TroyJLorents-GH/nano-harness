@@ -77,6 +77,7 @@ class StepResult(BaseModel):
     tool_calls: list[ToolCall]
     stop_reason: str  # end_turn | tool_use | max_tokens
     usage: Usage
+    model: str | None = None  # which model answered (a fallback may have)
 
 
 @runtime_checkable
@@ -234,6 +235,8 @@ class OpenAIProvider:
     client: Any = None
     base_url: str | None = None
     max_completion_tokens: int = field(default_factory=_max_tokens_default)
+    fallback_model: str | None = field(
+        default_factory=lambda: os.environ.get("NANO_FALLBACK_MODEL") or None)
 
     def __post_init__(self) -> None:
         if self.client is None:
@@ -294,6 +297,17 @@ class OpenAIProvider:
             if (m0.content or "").strip() or m0.tool_calls:
                 break
             resp = _call_with_retry(_create)
+        used = self.model
+        m0 = resp.choices[0].message
+        if self.fallback_model and not ((m0.content or "").strip() or m0.tool_calls):
+            # Still empty after the re-asks. Measured (E13): Claude 5.x via
+            # the benchmark gateway stays empty on 6 of 89 tasks under every
+            # in-loop recovery tried (0/90), while Opus 4.8 answers 18/18
+            # from the identical history. One step on the fallback; the
+            # primary resumes next turn; the step records who answered.
+            kwargs["model"] = self.fallback_model
+            resp = _call_with_retry(_create)
+            used = self.fallback_model
         choice = resp.choices[0]
         msg = choice.message
 
@@ -336,4 +350,5 @@ class OpenAIProvider:
             stop_reason=_OAI_FINISH_REASON.get(choice.finish_reason,
                                                choice.finish_reason or "unknown"),
             usage=usage,
+            model=used,
         )

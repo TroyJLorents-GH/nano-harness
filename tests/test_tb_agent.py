@@ -11,7 +11,7 @@ def test_usage_from_log_reads_last_stats_line():
     # kill (the final "stop:" summary never prints on a killed run).
     log = ("iter=1 in=100 out=20 cache=0 t=3.1s\n"
            "noise\r\n"
-           "iter=2 in=250 out=30 cache=80 t=7.9s\n"
+           "iter=2 in=250 out=30 cache=80 fb=1 t=7.9s\n"
            "[tool output that says iter=9 in=1 out=1 cache=1]\n")
     assert _usage_from_log(log) == (250, 30, 80)
 
@@ -51,3 +51,11 @@ def test_uv_install_uses_wget_when_curl_is_absent():
     from eval.tb_agent import _INSTALL_NANO
     assert "curl -LsSf https://astral.sh/uv/install.sh" in _INSTALL_NANO
     assert "wget -qO- https://astral.sh/uv/install.sh" in _INSTALL_NANO
+
+
+def test_fallback_model_is_forwarded_into_the_container():
+    # Harbor does not propagate host env; a fallback set on the host must
+    # reach the agent or the run silently becomes single-model.
+    from eval.tb_agent import _FORWARD_ENV
+    assert "NANO_FALLBACK_MODEL" in _FORWARD_ENV
+    assert "NANO_MAX_TOKENS" in _FORWARD_ENV

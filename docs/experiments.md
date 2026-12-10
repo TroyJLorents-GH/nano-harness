@@ -348,3 +348,98 @@ slice runs are the signal.
 - Decision: headline full 89 stays on 4.8 (comparable to the published
   59.6%, zero blank-completion risk). Opus 5.5 is the natural follow-up
   full run: same harness, newer model, same slice score, far faster.
+
+## E13 — Elapsed stamp; blank-recovery probe (2026-10-20)
+- Landscape check (web): Terminal-Bench moved to 4.0 (66 tasks, flat 8h
+  agent timeout); community submissions closed for 2.1 and 4.0; Harbor at
+  v0.24 (local venv still 0.18, kept for comparability with 0928). On 4.0
+  Opus 5.5 scores ~65% with both Claude Code and mini-SWE-agent; Opus 4.8
+  ~23%. Anthropic's Opus 5.5 guide recommends appending elapsed time to
+  messages.
+- Blank-recovery probe (scratchpad blank_probe.py, aws/claude5_5_opus, the
+  six E9 core tasks, one synthetic tool round, 3 tries each): baseline,
+  the current empty-turn nudge as a new user turn, the nudge inside the
+  tool result, a restated task, and an [elapsed 12s] stamp on the tool
+  result. Result: 0/18 for EVERY strategy, 0/90 total. The trigger lives in
+  the instruction text itself (E9: only a paraphrase answers), so no
+  in-loop recovery exists short of rewriting the user's task. Decision: the
+  blank-reply code is unchanged; the provider re-ask stays for the
+  transient class E9 did measure.
+- Probe round 2 (blank_probe2.py, same six tasks, 3 tries each), testing
+  an outside hypothesis that the blanks are a refusal classifier coerced to
+  finish_reason=stop by the gateway:
+  - Raw dump of one blank response: HTTP 200, finish_reason=stop,
+    refusal=null, content "", completion_tokens=400 (the whole ceiling)
+    yet the gateway's own output_token_details report output_response=0
+    and thinking=0, 5.8s. The model generates; the gateway surfaces none
+    of it. Not a 1s refusal. No refusal field anywhere in the payload.
+  - A generic "isolated sandbox" line in the system prompt: 0/18. First
+    tool result replaced by a bland summary: 0/18. No tool round at all
+    (assistant text, user "go ahead"): 0/18. So it is not the tool round;
+    any second turn after these instructions is blank.
+  - aws/claude4_8_opus from the identical blank history: 18/18.
+  - Probe 3, same blank history, the Fable ids on the gateway:
+    aws/claude5_1_fable 0/18 (3-10s per blank), aws/claude5_fable 2/18.
+    Every Claude 5-generation model on this gateway shares the defect;
+    4.8 is the fallback because it is the only one that answers, not by
+    preference.
+- Harness change (test-first): OpenAIProvider takes a fallback model
+  (NANO_FALLBACK_MODEL, forwarded by the adapter, -FallbackModel on the
+  smoke runner). After the two identical re-asks still come back empty, one
+  step goes to the fallback and the primary resumes next turn. StepResult
+  carries the model that answered; the transcript records it per turn and
+  the stats line counts fallback steps (fb=N) so any two-model run is
+  disclosed per task. +21 core lines.
+- Harness change (test-first): the last tool result of each turn ends with
+  "[elapsed Ns]" and the prompt says the budget is finite and unstated.
+  Motivation: E10 write-compressor reached end_turn at 910s on a 900s
+  budget. Legal substitute for the deadline flag (no task metadata read).
+  +5 core lines (1,288), prompt 767 tokens, 131 tests pass.
+- Burn test: nano-tb21-smoke-1021-1056, aws/claude5_5_opus, fallback
+  aws/claude4_8_opus, no deadline, mult 1.0, -n 2, same slice and model as
+  0928 (6/10, errored 3, sub-eq 6/10). Host had 19 GB free at launch.
+- Result: raw 8/10, errored 1, submission-equivalent 8/10. Best smoke on
+  the no-deadline config to date (E10 on 4.8: 8/10, 2, 7/10). Fallback
+  steps: 0 on every task. Live history does not trigger the gateway blank
+  the way the synthetic probe does (same as the 0928 polyglots); the
+  fallback is insurance that cost nothing here.
+  - caffe-cifar-10 PASSED at 2182s / 32 iterations (0928: killed at 3258s
+    after 12 iterations). mteb-retrieve PASSED in 5 iterations (0923 and
+    0928: wrong answer). Both polyglots, overfull-hbox, torch, regex-log,
+    write-compressor passed as before.
+  - make-doom-for-mips: AgentTimeoutError at 905s / 21 iterations, as in
+    every run. The model saw [elapsed 46s .. 834s] and kept working: with
+    no budget prior the stamp alone does not produce a wrap-up on a 900s
+    task. (nano.txt truncates tool output at 2000 chars, so some stamps
+    the model received do not appear in the log.)
+  - qemu-startup: E12 worked (nano ran; no NonZeroAgentExitCode), the
+    agent brought the VM up, logged in over telnet itself, exited cleanly
+    at 159s, and the verifier found no server ("spawn id exp4 not open").
+    ROOT CAUSE, harness: BashTool's teardown SIGKILLed the shell's whole
+    process group on a CLEAN exit; `nohup` ignores SIGHUP but stays in the
+    group, so the VM died with the shell. E9 passed this task only because
+    Harbor's kill pre-empted the teardown. Any "leave it running" task
+    fails the same way.
+- Harness change (test-first, verified in a python:3.12-slim container):
+  a clean close now closes the shell's stdin and waits; it never touches
+  the process group. The tree kill is reserved for the timeout path. The
+  prompt tells the model to detach servers with `setsid nohup ... &` so a
+  later hung command's group kill cannot take them either. +20 core lines
+  (1,329 total), prompt 785 tokens, 138 tests + 2 platform skips.
+- Re-run with the fix (nano-tb21-qemu-1021-1144): meant to be qemu-startup
+  alone, but the runner's new -Tasks parameter collided with the script's
+  $tasks list (PowerShell variable names are case-insensitive; the list
+  overwrote the parameter, fixed: the list is now $slice), so it replayed
+  the whole slice. An unplanned second replicate, same config.
+  - qemu-startup PASSED (1.0, 92s, 9 iterations). Teardown fix confirmed
+    live.
+  - raw 8/10, errored 2, submission-equivalent 8/10. caffe-cifar-10 hit
+    AgentTimeoutError this time (15 iterations, last stats line at 2263s,
+    then a training command ran into the kill); doom timed out as always.
+  - Two replicates on the burn config: 8/10 and 8/10. Per task over both:
+    doom 0/2, caffe 1/2, qemu 1/2 (the miss was the harness bug), the
+    other seven 2/2. Fallback steps 0/0.
+- Decision: the 16h full 89 on 2.1 stays on hold. TB 2.1 is superseded
+  and its board sits at 84-87% for Opus 5-class models, so a ~60% 4.8
+  number reads as dated. The comparison that carries the thesis is nano
+  vs mini-SWE-agent on the same model on TB 4.0.

@@ -65,6 +65,7 @@ def _print_event(event: dict) -> None:
         _console.print(f"[dim]iter={event['iteration']} "
                        f"in={event['input_tokens']} out={event['output_tokens']} "
                        f"cache={event.get('cache_read_tokens', 0)} "
+                       f"fb={event.get('fallbacks', 0)} "
                        f"t={event.get('elapsed', 0)}s[/dim]")
 
 

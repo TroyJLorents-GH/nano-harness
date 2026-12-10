@@ -609,3 +609,55 @@ def test_openai_persistently_empty_completion_is_returned_not_raised(monkeypatch
     assert result.tool_calls == [] and not (result.text or "").strip()
     assert result.stop_reason == "end_turn"
     assert fake_client.chat.completions.create.call_count == 3  # 1 + 2 re-asks
+
+
+def test_openai_persistent_empty_completion_falls_back_to_the_fallback_model(monkeypatch):
+    # E13 probe: Claude 5.x through the benchmark gateway returns an empty
+    # completion on 6 of 89 tasks on every try (0/90 across five in-loop
+    # recovery strategies), while Opus 4.8 answers 18/18 from the identical
+    # history. One step on the fallback model; the primary resumes next turn.
+    import nano.providers as providers
+    monkeypatch.setattr(providers.time, "sleep", lambda s: None)
+    good = _fake_openai_response_with_tool()
+    good.choices[0].message.tool_calls[0].function.name = "bash"
+    fake_client = MagicMock()
+    fake_client.chat.completions.create.side_effect = [
+        _empty_oai_response(), _empty_oai_response(), _empty_oai_response(), good]
+    p = OpenAIProvider(model="primary", client=fake_client, fallback_model="fb")
+
+    result = p.step(messages=[{"role": "user", "content": "go"}], tools=[], system="s")
+
+    assert [tc.name for tc in result.tool_calls] == ["bash"]
+    assert result.model == "fb"
+    models = [c.kwargs["model"]
+              for c in fake_client.chat.completions.create.call_args_list]
+    assert models == ["primary", "primary", "primary", "fb"]
+
+
+def test_openai_answered_step_reports_the_primary_model():
+    good = _fake_openai_response_with_tool()
+    good.choices[0].message.tool_calls[0].function.name = "bash"
+    fake_client = MagicMock()
+    fake_client.chat.completions.create.return_value = good
+    p = OpenAIProvider(model="primary", client=fake_client, fallback_model="fb")
+
+    result = p.step(messages=[{"role": "user", "content": "go"}], tools=[], system="s")
+
+    assert result.model == "primary"
+    assert fake_client.chat.completions.create.call_count == 1
+
+
+def test_openai_fallback_still_empty_is_returned_not_raised(monkeypatch):
+    # The agent's empty-turn guard still owns the case where even the
+    # fallback is blank; the provider must hand it back, never raise.
+    import nano.providers as providers
+    monkeypatch.setattr(providers.time, "sleep", lambda s: None)
+    fake_client = MagicMock()
+    fake_client.chat.completions.create.side_effect = [
+        _empty_oai_response() for _ in range(6)]
+    p = OpenAIProvider(model="primary", client=fake_client, fallback_model="fb")
+
+    result = p.step(messages=[{"role": "user", "content": "go"}], tools=[], system="s")
+
+    assert result.tool_calls == [] and not (result.text or "").strip()
+    assert fake_client.chat.completions.create.call_count == 4  # 1 + 2 re-asks + 1 fallback

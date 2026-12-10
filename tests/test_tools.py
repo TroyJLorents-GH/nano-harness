@@ -465,3 +465,48 @@ def test_dispatch_unparseable_json_args_names_the_cause(bash):
                  bash=bash)
     msg = str(exc.value).lower()
     assert "not valid json" in msg and "smaller" in msg
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="posix process groups")
+def test_clean_close_leaves_background_jobs_running():
+    # qemu-startup (E13 burn): the agent started the VM with `nohup ... &`,
+    # verified the telnet login itself, exited cleanly at 159s, and the
+    # verifier found no server. The teardown SIGKILLed the shell's whole
+    # process group. A clean close must end the shell only; what the task
+    # asked to leave running is the deliverable the verifier checks.
+    import signal
+    import time
+    from pathlib import Path
+    bash = BashTool()
+    pid = int(bash.run("sleep 30 & echo $!").strip().splitlines()[-1])
+    bash.close()
+    time.sleep(0.3)
+    try:
+        stat = Path(f"/proc/{pid}/stat")
+        if stat.exists():
+            state = stat.read_text().rsplit(")", 1)[1].split()[0]
+            assert state != "Z", "background job was killed by close()"
+        else:
+            os.kill(pid, 0)
+    finally:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def test_clean_close_never_kills_the_process_group(monkeypatch):
+    # Platform-independent half of the above: close() must not reach for the
+    # tree kill (killpg / taskkill /T); that belongs to the timeout path only.
+    import nano.tools as tools
+    calls = []
+    monkeypatch.setattr(tools.os, "killpg", lambda *a: calls.append("killpg"),
+                        raising=False)
+    monkeypatch.setattr(tools.subprocess, "run",
+                        lambda *a, **k: calls.append("taskkill") or
+                        type("R", (), {"returncode": 0})())
+    bash = BashTool()
+    assert "ok" in bash.run("echo ok")
+    bash.close()
+    assert calls == []
+    assert bash._proc is None

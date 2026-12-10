@@ -38,6 +38,12 @@ _STATS_RE = re.compile(
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _REMOTE_DIR = "/installed-agent/nano-harness"
 
+# Harbor does not propagate host env into the container. Anything nano reads
+# from the environment must be listed here or it silently never applies:
+# NANO_MAX_TOKENS (output ceiling) had no effect at all until it was.
+_FORWARD_ENV = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL",
+                "NANO_MAX_TOKENS", "NANO_FALLBACK_MODEL")
+
 # Task images vary (debian, alpine, ...); make sure a downloader exists, then
 # let uv bring its own Python so we never depend on the image's python3.
 # curl OR wget is enough - the uv installer accepts either - and an image
@@ -147,15 +153,7 @@ class NanoAgent(BaseInstalledAgent):
         model = self.model_name or "anthropic/claude-opus-4-7"
         if not os.environ.get("OPENAI_BASE_URL"):
             model = model.split("/", 1)[-1]
-        env = {
-            k: v
-            # NANO_MAX_TOKENS matters here: Harbor does not propagate host
-            # env into the container, so a runner that sets the output ceiling
-            # on the host had no effect at all until it was forwarded.
-            for k in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL",
-                      "NANO_MAX_TOKENS")
-            if (v := os.environ.get(k))
-        }
+        env = {k: v for k in _FORWARD_ENV if (v := os.environ.get(k))}
         # Deadline-aware clean exit, opt-in via NANO_USE_DEADLINE=1: pass the
         # task's own budget (minus a 60s teardown margin) so nano exits
         # cleanly before Harbor's kill. An external kill is a forced zero on
